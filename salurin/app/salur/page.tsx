@@ -129,8 +129,8 @@ export default function PenyaluranPage() {
     await muat()
   }
 
-  const bolehInput = peran === 'admin' || peran === 'staf'
-  const bolehSetujui = peran === 'admin' || peran === 'pengurus'
+  const bolehInput = peran === 'staf'
+  const bolehSetujui = peran === 'pimpinan'
 
   return (
     <main className="max-w-5xl mx-auto p-6 space-y-6">

@@ -102,7 +102,7 @@ export default function ZisMasukPage() {
     await muat()
   }
 
-  const bolehInput = peran === 'admin' || peran === 'staf'
+  const bolehInput = peran === 'staf'
   const total = daftar.reduce((t, x) => t + Number(x.jumlah), 0)
 
   return (
