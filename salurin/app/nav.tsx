@@ -10,6 +10,7 @@ const SEMUA = [
   { href: '/dashboard', label: 'Beranda' },
   { href: '/zis', label: 'ZIS masuk' },
   { href: '/salur', label: 'Penyaluran' },
+  { href: '/laporan', label: 'Laporan' },
 ]
 const MENU: Record<string, { href: string; label: string }[]> = {
   admin: SEMUA,
