@@ -131,7 +131,7 @@ export default function LaporanPage() {
   const [pi, setPi] = useState(AMIL_INFAK)
   const [akrual, setAkrual] = useState(0)
   const [tab, setTab] = useState('ju')
-  const [fTgl, setFTgl] = useState(new Date().toISOString().slice(0, 10))
+  const [fTgl, setFTgl] = useState('')
   const [fKet, setFKet] = useState('')
   const [fJml, setFJml] = useState('')
 
@@ -167,8 +167,11 @@ export default function LaporanPage() {
     setLoading(false)
   }
   useEffect(() => {
-    setTimeout(muat, 0)
-  }, [])
+  setTimeout(() => {
+    setFTgl(new Date().toISOString().slice(0, 10))
+    muat()
+  }, 0)
+}, [])
 
   async function tambahBeban(e: React.FormEvent) {
     e.preventDefault()
