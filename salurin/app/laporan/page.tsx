@@ -1,7 +1,9 @@
 'use client'
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
+import { AKUN, bangun, namaAkun } from '../../lib/akuntansi'
+import type { Jurnal, Masuk, Salur, Beban } from '../../lib/akuntansi'
 
 type Row = Record<string, any>
 
@@ -21,15 +23,98 @@ const jenisMasuk = (r: Row) => String(pick(r, ['jenis', 'jenis_dana']) ?? '').to
 const sumberSalur = (r: Row) => String(pick(r, ['sumber_dana', 'sumber', 'jenis', 'jenis_dana']) ?? '').toLowerCase()
 const disetujui = (r: Row) => String(r.status ?? '').toLowerCase() === 'disetujui'
 const tglSetuju = (r: Row) => d10(pick(r, ['disetujui_pada', 'tanggal_disetujui']))
+const teks = (v: any) => (typeof v === 'string' && v.length < 40 && !/^[0-9a-f-]{30,}$/i.test(v) ? v : '')
 
+const fmt = (n: number) => (n ? Math.round(n).toLocaleString('id-ID') : '')
 const rp = (n: number) => 'Rp ' + Math.round(Math.abs(n)).toLocaleString('id-ID')
 const P = (n: number) => (n < 0 ? '(' + rp(n) + ')' : rp(n))
 const tglID = (d: string) => (d ? d.split('-').reverse().join('/') : '-')
 
-function hariSebelum(d: string) {
-  const t = new Date(d + 'T00:00:00Z')
-  t.setUTCDate(t.getUTCDate() - 1)
-  return t.toISOString().slice(0, 10)
+const TABS: [string, string][] = [
+  ['ju', 'Jurnal Umum'],
+  ['bb', 'Buku Besar'],
+  ['pd', 'Laporan Perubahan Dana'],
+  ['lp', 'Laporan Posisi Keuangan'],
+  ['ak', 'Laporan Arus Kas'],
+  ['at', 'Laporan Aktivitas'],
+  ['jp', 'Jurnal Penutup'],
+  ['ns', 'Neraca Saldo Setelah Penutupan'],
+  ['pb', 'Jurnal Pembalik'],
+  ['kk', 'Kertas Kerja'],
+]
+
+const th = 'px-3 py-2 text-left text-xs font-semibold text-gray-500 border-b whitespace-nowrap'
+const thr = th + ' text-right'
+const td = 'px-3 py-2 border-b'
+const nm = 'px-3 py-2 border-b text-right tabular-nums whitespace-nowrap'
+const sec = 'px-3 py-2 font-bold bg-emerald-50 text-emerald-800'
+const card = 'bg-white border rounded-xl p-5 mb-4 overflow-x-auto'
+
+function TabelJurnal({ data, kosong }: { data: Jurnal[]; kosong: string }) {
+  if (!data.length) return <p className="text-gray-600">{kosong}</p>
+  let tD = 0
+  let tK = 0
+  data.forEach((j) => j.baris.forEach((b) => { tD += b.d; tK += b.k }))
+  return (
+    <table className="w-full">
+      <thead>
+        <tr><th className={th}>Tanggal</th><th className={th}>Akun dan keterangan</th><th className={th}>Ref</th><th className={thr}>Debit</th><th className={thr}>Kredit</th></tr>
+      </thead>
+      <tbody>
+        {data.map((j, i) => (
+          <Fragment key={i}>
+            {j.baris.map((b, x) => (
+              <tr key={x}>
+                <td className={td}>{x === 0 ? tglID(j.tgl) : ''}</td>
+                <td className={td} style={{ paddingLeft: b.k > 0 ? '2rem' : undefined }}>{namaAkun(b.akun)}</td>
+                <td className={td}>{b.akun}</td>
+                <td className={nm}>{fmt(b.d)}</td>
+                <td className={nm}>{fmt(b.k)}</td>
+              </tr>
+            ))}
+            <tr><td className={td}></td><td colSpan={4} className={td + ' italic text-gray-500'}>({j.ket})</td></tr>
+          </Fragment>
+        ))}
+        <tr className="font-bold"><td className={td} colSpan={3}>Jumlah</td><td className={nm}>{fmt(tD)}</td><td className={nm}>{fmt(tK)}</td></tr>
+      </tbody>
+    </table>
+  )
+}
+
+function Judul(p: { t: string; s: string }) {
+  return (
+    <>
+      <h2 className="font-bold">{p.t}</h2>
+      <p className="mb-2 text-gray-600">{p.s}</p>
+    </>
+  )
+}
+
+function Baris3(p: { l: string; a: number; b: number; c: number; bold?: boolean }) {
+  return (
+    <tr className={p.bold ? 'font-bold' : ''}>
+      <td className={td}>{p.l}</td>
+      <td className={nm}>{P(p.a)}</td>
+      <td className={nm}>{P(p.b)}</td>
+      <td className={nm}>{P(p.c)}</td>
+      <td className={nm}>{P(p.a + p.b + p.c)}</td>
+    </tr>
+  )
+}
+function Kas(p: { l: string; v: number; bold?: boolean }) {
+  return (
+    <tr className={p.bold ? 'font-bold' : ''}>
+      <td className={td}>{p.l}</td>
+      <td className={nm}>{P(p.v)}</td>
+    </tr>
+  )
+}
+function Kepala3() {
+  return (
+    <thead>
+      <tr><th className={th}></th><th className={thr}>Dana zakat</th><th className={thr}>Dana infak/sedekah</th><th className={thr}>Dana amil</th><th className={thr}>Jumlah</th></tr>
+    </thead>
+  )
 }
 
 export default function LaporanPage() {
@@ -44,7 +129,9 @@ export default function LaporanPage() {
   const [sampai, setSampai] = useState('')
   const [pz, setPz] = useState(AMIL_ZAKAT)
   const [pi, setPi] = useState(AMIL_INFAK)
-  const [fTgl, setFTgl] = useState('') // DIPERBAIKI: awalnya kosong, diisi tanggal hari ini setelah halaman termuat
+  const [akrual, setAkrual] = useState(0)
+  const [tab, setTab] = useState('ju')
+  const [fTgl, setFTgl] = useState(new Date().toISOString().slice(0, 10))
   const [fKet, setFKet] = useState('')
   const [fJml, setFJml] = useState('')
 
@@ -80,31 +167,8 @@ export default function LaporanPage() {
     setLoading(false)
   }
   useEffect(() => {
-    setTimeout(() => {
-      setFTgl(new Date().toLocaleDateString('sv-SE')) // DIPERBAIKI: tanggal hari ini (jam lokal) diisi di sini
-      muat()
-    }, 0)
+    setTimeout(muat, 0)
   }, [])
-
-  function hitung(from: string, to: string) {
-    const inr = (d: string) => !!d && (!from || d >= from) && (!to || d <= to)
-    let mz = 0, mi = 0, sz = 0, si = 0, bb = 0
-    masuk.filter((x) => inr(tglMasuk(x))).forEach((x) => {
-      if (jenisMasuk(x) === 'zakat') mz += jml(x)
-      else mi += jml(x)
-    })
-    salur.filter((x) => disetujui(x) && inr(tglSetuju(x))).forEach((x) => {
-      if (sumberSalur(x) === 'zakat') sz += jml(x)
-      else si += jml(x)
-    })
-    beban.filter((x) => inr(d10(pick(x, ['tanggal', 'tgl'])))).forEach((x) => (bb += jml(x)))
-    const az = (mz * pz) / 100
-    const ai = (mi * pi) / 100
-    const dz = mz - az - sz
-    const di = mi - ai - si
-    const da = az + ai - bb
-    return { mz, mi, az, ai, sz, si, bb, dz, di, da, net: dz + di + da }
-  }
 
   async function tambahBeban(e: React.FormEvent) {
     e.preventDefault()
@@ -124,39 +188,223 @@ export default function LaporanPage() {
   if (!['admin', 'staf', 'pimpinan'].includes(peran))
     return <main className="p-6">{info || 'Halaman Laporan hanya untuk admin, staf, dan pimpinan.'}</main>
 
-  const h = hitung(dari, sampai)
-  const awal = dari ? hitung('', hariSebelum(dari)) : { dz: 0, di: 0, da: 0, net: 0 }
-  const cum = hitung('', sampai)
-  const periode = (dari ? tglID(dari) : 'awal') + ' s.d. ' + (sampai ? tglID(sampai) : 'sekarang')
-  const menunggu = salur.filter((x) => !disetujui(x)).reduce((t, x) => t + jml(x), 0)
+  // ---- siapkan data untuk mesin akuntansi ----
+  const mN: Masuk[] = masuk.map((r) => {
+    const z = jenisMasuk(r) === 'zakat'
+    const who = teks(pick(r, ['muzakki', 'nama_muzakki', 'nama']))
+    return { tgl: tglMasuk(r), zakat: z, jumlah: jml(r), ket: 'Penerimaan ' + (z ? 'zakat' : String(pick(r, ['jenis', 'jenis_dana']) ?? 'infak').toLowerCase()) + (who ? ' dari ' + who : '') }
+  })
+  const sN: Salur[] = salur.filter(disetujui).map((r) => {
+    const z = sumberSalur(r) === 'zakat'
+    const prog = teks(pick(r, ['program', 'nama_program']))
+    return { tgl: tglSetuju(r), zakat: z, jumlah: jml(r), ket: 'Penyaluran dana ' + (z ? 'zakat' : 'infak/sedekah') + (prog ? ' untuk program ' + prog : '') }
+  })
+  const bN: Beban[] = beban.map((r) => ({ tgl: d10(pick(r, ['tanggal', 'tgl'])), jumlah: jml(r), ket: String(pick(r, ['keterangan', 'ket']) ?? 'Beban operasional amil') }))
+  const hariIni = new Date().toISOString().slice(0, 10)
+  const h = bangun({ masuk: mN, salur: sN, beban: bN, dari, sampai, pz, pi, akrual, hariIni })
+  const L = h.lap
+  const awal = h.awal
+  const ad = h.akhirDana
+  const amilMasuk = L.t403 + L.t404
+  const periode = (dari ? tglID(dari) : 'awal') + ' s.d. ' + tglID(h.akhir)
   const bolehBeban = peran === 'staf' || peran === 'admin'
+  const sb = (v: number) => ({ d: v > 0 ? v : 0, k: v < 0 ? -v : 0 })
 
-  const th = 'px-3 py-2 text-left text-xs font-semibold text-gray-500 border-b'
-  const td = 'px-3 py-2 border-b'
-  const n = 'px-3 py-2 border-b text-right tabular-nums whitespace-nowrap'
-  const card = 'bg-white border rounded-xl p-5 mb-4 overflow-x-auto'
-  const sec = 'px-3 py-2 font-bold bg-emerald-50 text-emerald-800'
-
-  const Baris = (p: { l: string; a: number; b: number; c: number; bold?: boolean }) => (
-    <tr className={p.bold ? 'font-bold' : ''}>
-      <td className={td}>{p.l}</td>
-      <td className={n}>{P(p.a)}</td>
-      <td className={n}>{P(p.b)}</td>
-      <td className={n}>{P(p.c)}</td>
-      <td className={n}>{P(p.a + p.b + p.c)}</td>
-    </tr>
-  )
-  const Kas = (p: { l: string; v: number; bold?: boolean }) => (
-    <tr className={p.bold ? 'font-bold' : ''}>
-      <td className={td}>{p.l}</td>
-      <td className={n}>{P(p.v)}</td>
-    </tr>
-  )
+  let isi: React.ReactNode = null
+  if (tab === 'ju') {
+    isi = (
+      <div className={card}>
+        <Judul t="Jurnal Umum" s={'Periode ' + periode + ' · dibuat otomatis dari ZIS masuk, penyaluran yang disetujui, dan beban amil'} />
+        <TabelJurnal data={h.umum} kosong="Belum ada transaksi pada periode ini." />
+        {h.penyesuaian.length > 0 && (
+          <>
+            <h3 className="mb-2 mt-5 font-bold">Jurnal Penyesuaian</h3>
+            <TabelJurnal data={h.penyesuaian} kosong="" />
+          </>
+        )}
+      </div>
+    )
+  } else if (tab === 'bb') {
+    isi = (
+      <>
+        {AKUN.map((a) => {
+          const rows = h.buku(a.kode)
+          if (!rows.length) return null
+          return (
+            <div className={card} key={a.kode}>
+              <Judul t={a.kode + ' · ' + a.nama} s={'Saldo normal: ' + (a.normal === 'D' ? 'debit' : 'kredit')} />
+              <table className="w-full">
+                <thead><tr><th className={th}>Tanggal</th><th className={th}>Keterangan</th><th className={thr}>Debit</th><th className={thr}>Kredit</th><th className={thr}>Saldo</th></tr></thead>
+                <tbody>
+                  {rows.map((r, i) => (
+                    <tr key={i}><td className={td}>{tglID(r.tgl)}</td><td className={td}>{r.ket}</td><td className={nm}>{fmt(r.d)}</td><td className={nm}>{fmt(r.k)}</td><td className={nm}>{P(r.saldo)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        })}
+      </>
+    )
+  } else if (tab === 'pd') {
+    isi = (
+      <div className={card}>
+        <Judul t="Laporan Perubahan Dana" s={'Periode ' + periode + ' · dalam rupiah'} />
+        <table className="w-full">
+          <Kepala3 />
+          <tbody>
+            <Baris3 l="Saldo dana awal periode" a={awal.dz} b={awal.di} c={awal.da} bold />
+            <tr><td colSpan={5} className={sec}>Penambahan dana</td></tr>
+            <Baris3 l="Penerimaan dari muzakki" a={L.t401} b={L.t402} c={0} />
+            <Baris3 l="Bagian amil dari penerimaan" a={-L.t503} b={-L.t504} c={amilMasuk} />
+            <Baris3 l="Jumlah penambahan" a={L.t401 - L.t503} b={L.t402 - L.t504} c={amilMasuk} bold />
+            <tr><td colSpan={5} className={sec}>Pengurangan dana</td></tr>
+            <Baris3 l="Penyaluran dana" a={-L.t501} b={-L.t502} c={0} />
+            <Baris3 l="Beban operasional amil" a={0} b={0} c={-L.t505} />
+            <Baris3 l="Jumlah pengurangan" a={-L.t501} b={-L.t502} c={-L.t505} bold />
+            <Baris3 l="Kenaikan (penurunan) dana" a={ad.dz - awal.dz} b={ad.di - awal.di} c={ad.da - awal.da} bold />
+            <Baris3 l="Saldo dana akhir periode" a={ad.dz} b={ad.di} c={ad.da} bold />
+          </tbody>
+        </table>
+      </div>
+    )
+  } else if (tab === 'lp') {
+    isi = (
+      <div className={card}>
+        <Judul t="Laporan Posisi Keuangan" s={'Per ' + tglID(h.akhir) + ' · dalam rupiah'} />
+        <table className="w-full">
+          <tbody>
+            <tr><td colSpan={2} className={sec}>ASET</td></tr>
+            <Kas l="Kas dan setara kas" v={ad.kas} />
+            <Kas l="Total aset" v={ad.kas} bold />
+            <tr><td colSpan={2} className={sec}>LIABILITAS</td></tr>
+            <Kas l="Utang beban amil" v={h.utang} />
+            <Kas l="Total liabilitas" v={h.utang} bold />
+            <tr><td colSpan={2} className={sec}>SALDO DANA</td></tr>
+            <Kas l="Dana zakat" v={ad.dz} />
+            <Kas l="Dana infak/sedekah" v={ad.di} />
+            <Kas l="Dana amil" v={ad.da} />
+            <Kas l="Total saldo dana" v={ad.dz + ad.di + ad.da} bold />
+            <Kas l="Total liabilitas dan saldo dana" v={h.utang + ad.dz + ad.di + ad.da} bold />
+          </tbody>
+        </table>
+      </div>
+    )
+  } else if (tab === 'ak') {
+    const A = h.arus
+    isi = (
+      <div className={card}>
+        <Judul t="Laporan Arus Kas" s={'Periode ' + periode + ' · metode langsung · dalam rupiah'} />
+        <table className="w-full">
+          <tbody>
+            <tr><td colSpan={2} className={sec}>Arus kas dari aktivitas operasi</td></tr>
+            <Kas l="Penerimaan zakat" v={A.mz} />
+            <Kas l="Penerimaan infak dan sedekah" v={A.mi} />
+            <Kas l="Penyaluran dana zakat" v={-A.sz} />
+            <Kas l="Penyaluran dana infak dan sedekah" v={-A.si} />
+            <Kas l="Pembayaran beban operasional amil" v={-A.bb} />
+            <Kas l="Kenaikan (penurunan) kas bersih" v={A.mz + A.mi - A.sz - A.si - A.bb} bold />
+            <Kas l="Kas dan setara kas awal periode" v={A.awal} />
+            <Kas l="Kas dan setara kas akhir periode" v={A.akhir} bold />
+          </tbody>
+        </table>
+      </div>
+    )
+  } else if (tab === 'at') {
+    const surZ = L.t401 - L.t501 - L.t503
+    const surI = L.t402 - L.t502 - L.t504
+    const surA = amilMasuk - L.t505
+    isi = (
+      <div className={card}>
+        <Judul t="Laporan Aktivitas" s={'Periode ' + periode + ' · dalam rupiah'} />
+        <table className="w-full">
+          <Kepala3 />
+          <tbody>
+            <tr><td colSpan={5} className={sec}>Penghasilan</td></tr>
+            <Baris3 l="Penerimaan dari muzakki" a={L.t401} b={L.t402} c={0} />
+            <Baris3 l="Bagian amil dari penerimaan" a={0} b={0} c={amilMasuk} />
+            <Baris3 l="Jumlah penghasilan" a={L.t401} b={L.t402} c={amilMasuk} bold />
+            <tr><td colSpan={5} className={sec}>Penyaluran dan beban</td></tr>
+            <Baris3 l="Penyaluran dana" a={-L.t501} b={-L.t502} c={0} />
+            <Baris3 l="Bagian amil atas dana" a={-L.t503} b={-L.t504} c={0} />
+            <Baris3 l="Beban operasional amil" a={0} b={0} c={-L.t505} />
+            <Baris3 l="Jumlah penyaluran dan beban" a={-(L.t501 + L.t503)} b={-(L.t502 + L.t504)} c={-L.t505} bold />
+            <Baris3 l="Surplus (defisit) periode berjalan" a={surZ} b={surI} c={surA} bold />
+            <Baris3 l="Saldo dana awal periode" a={awal.dz} b={awal.di} c={awal.da} />
+            <Baris3 l="Saldo dana akhir periode" a={ad.dz} b={ad.di} c={ad.da} bold />
+          </tbody>
+        </table>
+      </div>
+    )
+  } else if (tab === 'jp') {
+    isi = (
+      <div className={card}>
+        <Judul t="Jurnal Penutup" s={'Per ' + tglID(h.akhir) + ' · menutup akun penerimaan dan penyaluran ke saldo dana'} />
+        <TabelJurnal data={h.penutup} kosong="Belum ada akun yang perlu ditutup." />
+      </div>
+    )
+  } else if (tab === 'ns') {
+    const rows = AKUN.map((a) => ({ a, ...sb(h.bTutup[a.kode].d - h.bTutup[a.kode].k) })).filter((r) => r.d || r.k)
+    const tD = rows.reduce((t, r) => t + r.d, 0)
+    const tK = rows.reduce((t, r) => t + r.k, 0)
+    isi = (
+      <div className={card}>
+        <Judul t="Neraca Saldo Setelah Penutupan" s={'Per ' + tglID(h.akhir) + ' · hanya akun riil yang bersaldo'} />
+        <table className="w-full">
+          <thead><tr><th className={th}>Kode</th><th className={th}>Nama akun</th><th className={thr}>Debit</th><th className={thr}>Kredit</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (<tr key={r.a.kode}><td className={td}>{r.a.kode}</td><td className={td}>{r.a.nama}</td><td className={nm}>{fmt(r.d)}</td><td className={nm}>{fmt(r.k)}</td></tr>))}
+            <tr className="font-bold"><td className={td} colSpan={2}>Jumlah</td><td className={nm}>{fmt(tD)}</td><td className={nm}>{fmt(tK)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    )
+  } else if (tab === 'pb') {
+    isi = (
+      <div className={card}>
+        <Judul t="Jurnal Pembalik" s="Dicatat di awal periode berikutnya untuk membalik jurnal penyesuaian akrual" />
+        <TabelJurnal data={h.pembalik} kosong="Tidak ada jurnal pembalik, karena tidak ada beban yang masih harus dibayar. Isi kolom Beban yang masih harus dibayar di atas untuk mencobanya." />
+      </div>
+    )
+  } else if (tab === 'kk') {
+    const sur = h.surplus
+    const jum = (f: (r: (typeof h.kertas)[number]) => { d: number; k: number }) => ({ d: h.kertas.reduce((t, r) => t + f(r).d, 0), k: h.kertas.reduce((t, r) => t + f(r).k, 0) })
+    const tN = jum((r) => r.ns), tP = jum((r) => r.peny), tA = jum((r) => r.adj), tL = jum((r) => r.akt), tS = jum((r) => r.pos)
+    const surL = { d: sur > 0 ? sur : 0, k: sur < 0 ? -sur : 0 }
+    const surS = { d: sur < 0 ? -sur : 0, k: sur > 0 ? sur : 0 }
+    const c = (v: number) => <td className={nm}>{fmt(v)}</td>
+    isi = (
+      <div className={card}>
+        <Judul t="Kertas Kerja" s={'Periode ' + periode + ' · dalam rupiah'} />
+        <table className="w-full text-xs">
+          <thead>
+            <tr>
+              <th className={th} rowSpan={2}>Kode</th><th className={th} rowSpan={2}>Nama akun</th>
+              <th className={th + ' text-center'} colSpan={2}>Neraca saldo</th>
+              <th className={th + ' text-center'} colSpan={2}>Penyesuaian</th>
+              <th className={th + ' text-center'} colSpan={2}>Neraca saldo disesuaikan</th>
+              <th className={th + ' text-center'} colSpan={2}>Laporan aktivitas</th>
+              <th className={th + ' text-center'} colSpan={2}>Laporan posisi keuangan</th>
+            </tr>
+            <tr>{[0, 1, 2, 3, 4].map((i) => (<Fragment key={i}><th className={thr}>D</th><th className={thr}>K</th></Fragment>))}</tr>
+          </thead>
+          <tbody>
+            {h.kertas.map((r) => (
+              <tr key={r.kode}><td className={td}>{r.kode}</td><td className={td}>{r.nama}</td>{c(r.ns.d)}{c(r.ns.k)}{c(r.peny.d)}{c(r.peny.k)}{c(r.adj.d)}{c(r.adj.k)}{c(r.akt.d)}{c(r.akt.k)}{c(r.pos.d)}{c(r.pos.k)}</tr>
+            ))}
+            <tr className="font-bold"><td className={td} colSpan={2}>Jumlah</td>{c(tN.d)}{c(tN.k)}{c(tP.d)}{c(tP.k)}{c(tA.d)}{c(tA.k)}{c(tL.d)}{c(tL.k)}{c(tS.d)}{c(tS.k)}</tr>
+            <tr><td className={td} colSpan={2}>Surplus (defisit)</td><td className={td} colSpan={6}></td>{c(surL.d)}{c(surL.k)}{c(surS.d)}{c(surS.k)}</tr>
+            <tr className="font-bold"><td className={td} colSpan={2}>Jumlah seimbang</td><td className={td} colSpan={6}></td>{c(tL.d + surL.d)}{c(tL.k + surL.k)}{c(tS.d + surS.d)}{c(tS.k + surS.k)}</tr>
+          </tbody>
+        </table>
+      </div>
+    )
+  }
 
   return (
-    <main className="mx-auto max-w-5xl p-6 text-sm">
+    <main className="mx-auto max-w-6xl p-6 text-sm">
       <h1 className="text-xl font-bold">Laporan Keuangan</h1>
-      <p className="mb-4 text-gray-600">Disusun otomatis dari data ZIS masuk dan penyaluran, mengacu pada PSAK 109.</p>
+      <p className="mb-4 text-gray-600">Siklus akuntansi dibuat otomatis dari data ZIS masuk, penyaluran, dan beban amil, mengacu pada PSAK 109.</p>
       {info && <p className="mb-4 rounded-lg bg-amber-50 p-3 text-amber-800">{info}</p>}
 
       <div className="mb-4 flex flex-wrap items-end gap-3 print:hidden">
@@ -172,16 +420,20 @@ export default function LaporanPage() {
 
       <div className="mb-4 grid gap-4 md:grid-cols-2 print:hidden">
         <div className="rounded-xl border bg-white p-5">
-          <h2 className="mb-1 font-bold">Bagian amil</h2>
-          <p className="mb-3 text-gray-600">Persentase penerimaan yang menjadi hak amil (kebijakan lembaga). Perubahan di sini berlaku untuk tampilan ini saja.</p>
-          <div className="flex gap-3">
-            <label className="flex flex-col text-xs font-semibold text-gray-500">Dari zakat (%)
-              <input type="number" min={0} max={100} step={0.5} value={pz} onChange={(e) => setPz(Number(e.target.value))} className="rounded border px-2 py-1 text-sm font-normal text-black" />
+          <h2 className="mb-1 font-bold">Pengaturan laporan</h2>
+          <p className="mb-3 text-gray-600">Persentase bagian amil adalah kebijakan lembaga. Perubahan di sini berlaku untuk tampilan ini saja.</p>
+          <div className="flex flex-wrap gap-3">
+            <label className="flex flex-col text-xs font-semibold text-gray-500">Amil dari zakat (%)
+              <input type="number" min={0} max={100} step={0.5} value={pz} onChange={(e) => setPz(Number(e.target.value))} className="w-28 rounded border px-2 py-1 text-sm font-normal text-black" />
             </label>
-            <label className="flex flex-col text-xs font-semibold text-gray-500">Dari infak dan sedekah (%)
-              <input type="number" min={0} max={100} step={0.5} value={pi} onChange={(e) => setPi(Number(e.target.value))} className="rounded border px-2 py-1 text-sm font-normal text-black" />
+            <label className="flex flex-col text-xs font-semibold text-gray-500">Amil dari infak/sedekah (%)
+              <input type="number" min={0} max={100} step={0.5} value={pi} onChange={(e) => setPi(Number(e.target.value))} className="w-28 rounded border px-2 py-1 text-sm font-normal text-black" />
+            </label>
+            <label className="flex flex-col text-xs font-semibold text-gray-500">Beban yang masih harus dibayar (Rp)
+              <input type="number" min={0} value={akrual} onChange={(e) => setAkrual(Math.max(0, Number(e.target.value)))} className="w-44 rounded border px-2 py-1 text-sm font-normal text-black" />
             </label>
           </div>
+          <p className="mt-2 text-xs text-gray-500">Kolom ketiga dipakai untuk mencoba jurnal penyesuaian dan jurnal pembalik. Biarkan 0 bila tidak ada.</p>
         </div>
         <div className="rounded-xl border bg-white p-5">
           <h2 className="mb-1 font-bold">Beban operasional amil</h2>
@@ -200,7 +452,7 @@ export default function LaporanPage() {
                 <tr key={i}>
                   <td className={td}>{tglID(d10(pick(x, ['tanggal', 'tgl'])))}</td>
                   <td className={td}>{String(pick(x, ['keterangan', 'ket']) ?? '')}</td>
-                  <td className={n}>{rp(jml(x))}</td>
+                  <td className={nm}>{rp(jml(x))}</td>
                 </tr>
               ))}
             </tbody>
@@ -208,81 +460,13 @@ export default function LaporanPage() {
         </div>
       </div>
 
-      <div className={card}>
-        <h2 className="font-bold">1. Laporan Posisi Keuangan</h2>
-        <p className="mb-2 text-gray-600">{sampai ? 'Per ' + tglID(sampai) : 'Per hari ini'} · dalam rupiah</p>
-        <table className="w-full">
-          <tbody>
-            <tr><td colSpan={2} className={sec}>ASET</td></tr>
-            <Kas l="Kas dan setara kas" v={cum.net} />
-            <Kas l="Total aset" v={cum.net} bold />
-            <tr><td colSpan={2} className={sec}>LIABILITAS</td></tr>
-            <Kas l="Liabilitas" v={0} />
-            <tr><td colSpan={2} className={sec}>SALDO DANA</td></tr>
-            <Kas l="Dana zakat" v={cum.dz} />
-            <Kas l="Dana infak/sedekah" v={cum.di} />
-            <Kas l="Dana amil" v={cum.da} />
-            <Kas l="Total liabilitas dan saldo dana" v={cum.dz + cum.di + cum.da} bold />
-          </tbody>
-        </table>
+      <div className="mb-4 flex flex-wrap gap-2 print:hidden">
+        {TABS.map(([k, n]) => (
+          <button key={k} onClick={() => setTab(k)} className={'rounded-full border px-3 py-1.5 font-semibold ' + (tab === k ? 'border-emerald-700 bg-emerald-700 text-white' : 'bg-white text-gray-700')}>{n}</button>
+        ))}
       </div>
 
-      <div className={card}>
-        <h2 className="font-bold">2. Laporan Aktivitas</h2>
-        <p className="mb-2 text-gray-600">Periode {periode} · dalam rupiah</p>
-        <table className="w-full">
-          <thead>
-            <tr>
-              <th className={th}></th>
-              <th className={th + ' text-right'}>Dana zakat</th>
-              <th className={th + ' text-right'}>Dana infak/sedekah</th>
-              <th className={th + ' text-right'}>Dana amil</th>
-              <th className={th + ' text-right'}>Jumlah</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td colSpan={5} className={sec}>Penerimaan</td></tr>
-            <Baris l="Penerimaan dari muzakki" a={h.mz} b={h.mi} c={0} />
-            <Baris l="Bagian amil atas penerimaan" a={-h.az} b={-h.ai} c={h.az + h.ai} />
-            <tr><td colSpan={5} className={sec}>Penyaluran dan beban</td></tr>
-            <Baris l="Penyaluran dana (sudah disetujui)" a={-h.sz} b={-h.si} c={0} />
-            <Baris l="Beban operasional amil" a={0} b={0} c={-h.bb} />
-            <Baris l="Surplus (defisit) periode berjalan" a={h.dz} b={h.di} c={h.da} bold />
-            <Baris l="Saldo dana awal periode" a={awal.dz} b={awal.di} c={awal.da} />
-            <Baris l="Saldo dana akhir periode" a={awal.dz + h.dz} b={awal.di + h.di} c={awal.da + h.da} bold />
-          </tbody>
-        </table>
-      </div>
-
-      <div className={card}>
-        <h2 className="font-bold">3. Laporan Arus Kas</h2>
-        <p className="mb-2 text-gray-600">Periode {periode} · metode langsung · dalam rupiah</p>
-        <table className="w-full">
-          <tbody>
-            <tr><td colSpan={2} className={sec}>Arus kas dari aktivitas operasi</td></tr>
-            <Kas l="Penerimaan zakat" v={h.mz} />
-            <Kas l="Penerimaan infak dan sedekah" v={h.mi} />
-            <Kas l="Penyaluran dana zakat" v={-h.sz} />
-            <Kas l="Penyaluran dana infak dan sedekah" v={-h.si} />
-            <Kas l="Pembayaran beban operasional amil" v={-h.bb} />
-            <Kas l="Kenaikan (penurunan) kas bersih" v={h.net} bold />
-            <Kas l="Kas dan setara kas awal periode" v={awal.net} />
-            <Kas l="Kas dan setara kas akhir periode" v={awal.net + h.net} bold />
-          </tbody>
-        </table>
-      </div>
-
-      <div className={card}>
-        <h2 className="mb-2 font-bold">4. Catatan atas Laporan Keuangan</h2>
-        <ol className="list-decimal space-y-2 pl-5">
-          <li><b>Umum.</b> Salurin adalah sistem informasi penyaluran zakat, infak, dan sedekah dengan lembaga contoh Inisiatif Zakat Indonesia (IZI). Data pada laporan ini dipakai untuk keperluan R&amp;D.</li>
-          <li><b>Dasar penyusunan.</b> Laporan mengacu pada PSAK 109 (revisi 2022) yang memuat laporan posisi keuangan, laporan aktivitas, laporan arus kas, dan catatan atas laporan keuangan. Penyajiannya disederhanakan dan bukan laporan yang diaudit.</li>
-          <li><b>Dana yang dikelola.</b> Dana dibagi menjadi dana zakat, dana infak/sedekah, dan dana amil.</li>
-          <li><b>Bagian amil.</b> Dana amil berasal dari {pz}% penerimaan zakat dan {pi}% penerimaan infak dan sedekah. Persentase ini kebijakan lembaga.</li>
-          <li><b>Pengakuan.</b> Penerimaan diakui saat dicatat staf. Penyaluran diakui saat disetujui pimpinan. Pengajuan yang menunggu persetujuan sebesar {rp(menunggu)} belum diakui sebagai penyaluran.</li>
-          <li><b>Pembatasan.</b> Belum mencatat aset tetap, penerimaan nonhalal, dan dana infak/sedekah dengan pembatasan.</li>
-        </ol>
-      </div>
+      {isi}
     </main>
   )
 }
